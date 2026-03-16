@@ -1,0 +1,216 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SystemRole {
+  SYSTEM_ADMIN
+  EMPLOYEE
+}
+
+enum ProjectRole {
+  PROJECT_ADMIN
+  PROJECT_MANAGER
+  PROJECT_MEMBER
+  READ_ONLY_MEMBER
+}
+
+enum ProjectScheduleMode {
+  MANUAL
+  AUTOMATIC
+}
+
+enum TaskType {
+  SUMMARY
+  STANDARD
+  MILESTONE
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum DependencyType {
+  FS
+  SS
+  FF
+  SF
+}
+
+model User {
+  id             String            @id @default(cuid())
+  email          String            @unique
+  name           String
+  passwordHash   String
+  systemRole     SystemRole        @default(EMPLOYEE)
+  memberships    ProjectMember[]
+  assignedTasks  TaskAssignee[]
+  activityLogs   TaskActivityLog[] @relation("ActivityActor")
+  taskComments   TaskComment[]     @relation("TaskCommentAuthor")
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+}
+
+model Project {
+  id             String            @id @default(cuid())
+  name           String
+  code           String            @unique
+  description    String?
+  archivedAt     DateTime?
+  members        ProjectMember[]
+  settings       ProjectSetting?
+  calendar       ProjectCalendar?
+  tasks          Task[]
+  milestones     Milestone[]
+  activityLogs   TaskActivityLog[]
+  taskComments   TaskComment[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+}
+
+model ProjectMember {
+  id             String      @id @default(cuid())
+  projectId      String
+  userId         String
+  role           ProjectRole
+  project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime    @default(now())
+
+  @@unique([projectId, userId])
+}
+
+model ProjectSetting {
+  id                  String               @id @default(cuid())
+  projectId           String               @unique
+  scheduleMode        ProjectScheduleMode  @default(MANUAL)
+  criticalPathEnabled Boolean              @default(true)
+  project             Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+}
+
+model ProjectCalendar {
+  id               String            @id @default(cuid())
+  projectId        String            @unique
+  workdayStartHour Int               @default(9)
+  workdayEndHour   Int               @default(18)
+  workingDays      String            @default("MON,TUE,WED,THU,FRI")
+  holidays         CalendarHoliday[]
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+}
+
+model CalendarHoliday {
+  id          String          @id @default(cuid())
+  calendarId  String
+  name        String
+  date        DateTime
+  calendar    ProjectCalendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+}
+
+model Task {
+  id                  String            @id @default(cuid())
+  projectId           String
+  parentTaskId        String?
+  milestoneId         String?
+  wbsCode             String?
+  name                String
+  description         String?
+  type                TaskType          @default(STANDARD)
+  status              TaskStatus        @default(NOT_STARTED)
+  priority            TaskPriority      @default(MEDIUM)
+  startDate           DateTime?
+  endDate             DateTime?
+  durationDays        Int?
+  progressPercent     Int               @default(0)
+  estimatedHours      Int?
+  actualHours         Int?
+  isManuallyScheduled Boolean           @default(false)
+  sortOrder           Int               @default(0)
+  depth               Int               @default(0)
+  project             Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentTask          Task?             @relation("TaskHierarchy", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  childTasks          Task[]            @relation("TaskHierarchy")
+  milestone           Milestone?        @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  assignees           TaskAssignee[]
+  predecessorLinks    TaskDependency[]  @relation("DependencySuccessor")
+  successorLinks      TaskDependency[]  @relation("DependencyPredecessor")
+  comments            TaskComment[]
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+}
+
+model TaskAssignee {
+  id        String @id @default(cuid())
+  taskId    String
+  userId    String
+  task      Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+}
+
+model TaskDependency {
+  id                String         @id @default(cuid())
+  predecessorTaskId String
+  successorTaskId   String
+  type              DependencyType @default(FS)
+  lagDays           Int            @default(0)
+  predecessorTask   Task           @relation("DependencyPredecessor", fields: [predecessorTaskId], references: [id], onDelete: Cascade)
+  successorTask     Task           @relation("DependencySuccessor", fields: [successorTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([predecessorTaskId, successorTaskId, type])
+}
+
+model Milestone {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  dueDate     DateTime?
+  completedAt DateTime?
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model TaskActivityLog {
+  id        String   @id @default(cuid())
+  projectId String
+  taskId    String?
+  actorId   String
+  action    String
+  payload   Json?
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  actor     User     @relation("ActivityActor", fields: [actorId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  projectId String
+  taskId    String
+  authorId  String
+  content   String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author    User     @relation("TaskCommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
